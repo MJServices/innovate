@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Eye, Mail, Lock, Building, User, EyeOff } from "lucide-react";
@@ -16,6 +16,15 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const router = useRouter();
+
+  // Failsafe client-side intercept for already authenticated users
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        router.push("/meetflow/dashboard");
+      }
+    });
+  }, [supabase.auth, router]);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();

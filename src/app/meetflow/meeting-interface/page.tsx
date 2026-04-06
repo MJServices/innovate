@@ -27,6 +27,47 @@ export default function MeetingInterfacePage() {
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [isMeetingEnded, setIsMeetingEnded] = useState(false);
 
+    // AI Insights State
+    const [aiInsightInput, setAiInsightInput] = useState("");
+    const [isInsightLoading, setIsInsightLoading] = useState(false);
+    const [insights, setInsights] = useState<{ id: string, type: string, time: string, text: string }[]>([
+        { id: "1", type: "DECISION", time: "Just now", text: "Approved budget for Q4 marketing campaign." },
+        { id: "2", type: "ACTION ITEM", time: "2m ago", text: "Sarah to update documentation with new timeline." },
+        { id: "3", type: "ACTION ITEM", time: "5m ago", text: "Jordan to schedule sync with the engineering team." },
+    ]);
+    const [transcript, setTranscript] = useState(`Jordan Smith (14:32): I think we need to focus on the conversion rates in the checkout tunnel before we scale the ads.
+Sarah Chen (14:33): Agreed. Let's schedule a deep dive session for tomorrow at 10 AM to review the analytics.`);
+
+    const askAiForInsight = async () => {
+        if (!aiInsightInput.trim() || isInsightLoading) return;
+
+        const prompt = aiInsightInput;
+        setAiInsightInput("");
+        setIsInsightLoading(true);
+
+        try {
+            const res = await fetch("/api/ai/insights", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ transcript, prompt })
+            });
+            const data = await res.json();
+            
+            if (data.text) {
+                setInsights(prev => [{
+                    id: Date.now().toString(),
+                    type: "AI INSIGHT",
+                    time: "Just now",
+                    text: data.text
+                }, ...prev]);
+            }
+        } catch (error) {
+            console.error("Failed to get AI insight", error);
+        } finally {
+            setIsInsightLoading(false);
+        }
+    };
+
     // Settings States
     const [settingsTab, setSettingsTab] = useState<'Audio' | 'Video' | 'AI & Recording' | 'Accessibility'>('Accessibility');
     const [aiNoiseCancellation, setAiNoiseCancellation] = useState(true);
@@ -222,61 +263,80 @@ export default function MeetingInterfacePage() {
                                 </div>
 
                                 {/* Latest Extractions */}
-                                <div className="mb-8">
+                                <div className="mb-4 flex-1 overflow-y-auto hide-scrollbar">
                                     <h3 className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest mb-4">
-                                        LATEST EXTRACTIONS
+                                        LATEST EXTRACTIONS & INSIGHTS
                                     </h3>
                                     <div className="flex flex-col gap-6">
-                                        {/* Item 1 */}
-                                        <div className="flex flex-col gap-2">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[8px] font-bold text-white uppercase tracking-[0.2em] bg-[#FA5431]/90 px-2 py-1 rounded">
-                                                    DECISION
-                                                </span>
-                                                <span className="text-[11px] text-zinc-500 font-medium">Just now</span>
+                                        {insights.map((insight) => (
+                                            <div key={insight.id} className="flex flex-col gap-2">
+                                                <div className="flex items-center justify-between">
+                                                    <span className={`text-[8px] font-bold text-white uppercase tracking-[0.2em] px-2 py-1 rounded ${insight.type === 'AI INSIGHT' ? 'bg-[#3B82F6]' : 'bg-[#FA5431]/90'}`}>
+                                                        {insight.type}
+                                                    </span>
+                                                    <span className="text-[11px] text-zinc-500 font-medium">{insight.time}</span>
+                                                </div>
+                                                <p className="text-[13px] text-zinc-300 font-medium">
+                                                    {insight.text}
+                                                </p>
                                             </div>
-                                            <p className="text-[13px] text-zinc-300 font-medium">
-                                                Approved budget for Q4 marketing campaign.
-                                            </p>
-                                        </div>
-
-                                        {/* Item 2 */}
-                                        <div className="flex flex-col gap-2">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[8px] font-bold text-white uppercase tracking-[0.2em] bg-[#FA5431]/90 px-2 py-1 rounded">
-                                                    ACTION ITEM
-                                                </span>
-                                                <span className="text-[11px] text-zinc-500 font-medium">2m ago</span>
+                                        ))}
+                                        {isInsightLoading && (
+                                            <div className="flex flex-col gap-2 animate-pulse">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[8px] font-bold text-white uppercase tracking-[0.2em] bg-[#3B82F6]/50 px-2 py-1 rounded">
+                                                        ANALYZING
+                                                    </span>
+                                                </div>
+                                                <div className="h-3 bg-white/10 rounded w-full"></div>
+                                                <div className="h-3 bg-white/10 rounded w-4/5"></div>
                                             </div>
-                                            <p className="text-[13px] text-zinc-300 font-medium">
-                                                Sarah to update documentation with new timeline.
-                                            </p>
-                                        </div>
-
-                                        {/* Item 3 */}
-                                        <div className="flex flex-col gap-2">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[8px] font-bold text-white uppercase tracking-[0.2em] bg-[#FA5431]/90 px-2 py-1 rounded">
-                                                    ACTION ITEM
-                                                </span>
-                                                <span className="text-[11px] text-zinc-500 font-medium">5m ago</span>
-                                            </div>
-                                            <p className="text-[13px] text-zinc-300 font-medium">
-                                                Jordan to schedule sync with the engineering team.
-                                            </p>
-                                        </div>
+                                        )}
                                     </div>
                                 </div>
 
-                                {/* Key Topics */}
-                                <div>
-                                    <h3 className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest mb-4">
-                                        KEY TOPICS
-                                    </h3>
-                                    <div className="flex flex-wrap gap-2">
-                                        <span className="text-[10px] text-zinc-400 bg-white/5 border border-white/5 px-3 py-1.5 rounded-full font-medium">#Budget2024</span>
-                                        <span className="text-[10px] text-zinc-400 bg-white/5 border border-white/5 px-3 py-1.5 rounded-full font-medium">#Q4Strategy</span>
-                                        <span className="text-[10px] text-zinc-400 bg-white/5 border border-white/5 px-3 py-1.5 rounded-full font-medium">#ConversionRates</span>
+                                {/* AI Prompt Input & Presets */}
+                                <div className="mt-auto border-t border-white/5 pt-4">
+                                    <div className="flex flex-col gap-3">
+                                        <div className="flex flex-wrap gap-2">
+                                            <button 
+                                                onClick={() => { setAiInsightInput("What is the other person trying to conceal or what are their hidden intents?"); askAiForInsight(); }}
+                                                className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-1.5 rounded-full font-bold uppercase tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left"
+                                            >
+                                                Detect Hidden Intent
+                                            </button>
+                                            <button 
+                                                onClick={() => { setAiInsightInput("What is the speaker REALLY trying to convey beneath the surface?"); askAiForInsight(); }}
+                                                className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-1.5 rounded-full font-bold uppercase tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left"
+                                            >
+                                                True Intentions
+                                            </button>
+                                            <button 
+                                                onClick={() => { setAiInsightInput("Are there better alternative solutions that are being overlooked?"); askAiForInsight(); }}
+                                                className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-1.5 rounded-full font-bold uppercase tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left"
+                                            >
+                                                Better Solutions
+                                            </button>
+                                        </div>
+                                        <div className="bg-[#141414] border border-white/5 rounded-xl flex items-center p-2 focus-within:border-[#FA5431]/50 transition-colors mt-1">
+                                            <input
+                                                type="text"
+                                                value={aiInsightInput}
+                                                onChange={(e) => setAiInsightInput(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') askAiForInsight();
+                                                }}
+                                                placeholder="Or ask anything..."
+                                                className="flex-1 bg-transparent border-none outline-none text-[12px] text-zinc-300 px-2 py-1 placeholder:text-zinc-600"
+                                            />
+                                            <button 
+                                                onClick={askAiForInsight}
+                                                disabled={isInsightLoading}
+                                                className="w-8 h-8 rounded-lg bg-[#FA5431] flex items-center justify-center text-white hover:bg-[#E04524] transition-colors shadow-[0_0_10px_rgba(250,84,49,0.3)] disabled:opacity-50"
+                                            >
+                                                <Send className="w-3 h-3 -ml-0.5" />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             </>
@@ -491,7 +551,10 @@ export default function MeetingInterfacePage() {
                                 <Paperclip className="w-5 h-5" />
                             </button>
                             <button
-                                onClick={() => setIsMeetingEnded(true)}
+                                onClick={() => {
+                                    sessionStorage.setItem("meetflow_transcript", transcript);
+                                    setIsMeetingEnded(true);
+                                }}
                                 className="h-10 px-6 rounded-full bg-[#EF4444] text-white font-bold text-[11px] tracking-wider uppercase flex items-center justify-center ml-2 hover:bg-red-600 transition-colors shadow-lg shadow-red-500/20"
                             >
                                 LEAVE MEETING

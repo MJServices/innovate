@@ -40,12 +40,17 @@ export default function LiveMeetingPage() {
     const [decisions, setDecisions] = useState<any[]>([]);
     const [actionItems, setActionItems] = useState<any[]>([]);
     const [generatingSummary, setGeneratingSummary] = useState(false);
+    const [isInsightLoading, setIsInsightLoading] = useState(false);
     const [engineStatus, setEngineStatus] = useState<'idle' | 'listening' | 'network_blocked' | 'mic_denied' | 'unsupported'>('idle');
     const [elapsedTime, setElapsedTime] = useState(0);
+    const [isTranscriptMinimized, setIsTranscriptMinimized] = useState(false);
     
-    // Media Recording Refs/State
+    // Media Recording & Video Refs/State
     const stopRecordingRef = useRef<boolean>(false);
     const transcriptRef = useRef<any[]>([]); // To hold latest state for periodic saving
+    const localVideoRef = useRef<HTMLVideoElement>(null);
+    const localStreamRef = useRef<MediaStream | null>(null);
+    const workspaceRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         let interval: NodeJS.Timeout;
@@ -80,6 +85,12 @@ export default function LiveMeetingPage() {
                     .single();
 
                 if (meetingError) throw meetingError;
+
+                if (meetingData.status === 'Completed') {
+                    router.push(`/meetflow/meeting-summary/${meetingId}`);
+                    return;
+                }
+
                 setMeeting(meetingData);
 
                 // Fetch Existing Transcript
@@ -143,10 +154,7 @@ export default function LiveMeetingPage() {
                     })
                     .subscribe();
 
-                setTimeout(() => {
-                    setInitializing(false);
-                }, 3000);
-
+                setInitializing(false);
             } catch (err) {
                 console.error("Fetch data error:", err);
                 router.push("/meetflow/dashboard");
@@ -156,6 +164,16 @@ export default function LiveMeetingPage() {
         }
         fetchMeetingAndTranscript();
     }, [meetingId, router]);
+
+    useEffect(() => {
+        return () => {
+            // Global cleanup for media streams on unmount
+            if (localStreamRef.current) {
+                localStreamRef.current.getTracks().forEach(track => track.stop());
+                localStreamRef.current = null;
+            }
+        };
+    }, []);
 
     const handleSendChatMessage = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -185,8 +203,49 @@ export default function LiveMeetingPage() {
         }
     };
 
+    const askAiForInsight = async (directPrompt?: string) => {
+        const promptText = directPrompt || chatInput.trim();
+        if (!promptText || isInsightLoading) return;
+        
+        setIsInsightLoading(true);
+        if (!directPrompt) setChatInput(""); // clear input if it was typed
+
+        try {
+            const transcriptContext = transcriptRef.current.map(t => `${t.speaker}: ${t.text}`).join("\n");
+            
+            const response = await fetch('/api/ai/insights', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt: promptText, transcript: transcriptContext })
+            });
+            const data = await response.json();
+            
+            const newInsight = {
+                id: Math.random().toString(36).substr(2, 9),
+                label: 'AI BREAKDOWN',
+                value: data.text || "Failed to generate."
+            };
+            setInsights(prev => [newInsight, ...prev]);
+        } catch (error) {
+            console.error(error);
+        } finally {
+            setIsInsightLoading(false);
+        }
+    };
+
+    // Debounced Saving Mechanism to prevent DB bottleneck
+    const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+    const saveTranscriptDebounced = (content: any[]) => {
+        if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+        
+        saveTimeoutRef.current = setTimeout(() => {
+            saveTranscript(content);
+        }, 3000); // Save every 3 seconds of inactivity or after a final segment
+    };
+
     const saveTranscript = async (content: any[]) => {
-        if (!meeting) return; // Guard: meeting not yet loaded
+        if (!meeting || content.length === 0) return; 
         setIsAIIndexing(true);
         try {
             // Upsert transcript record for this meeting
@@ -201,14 +260,13 @@ export default function LiveMeetingPage() {
 
             if (error) throw error;
 
-            // Trigger Semantic Analysis (Simulation)
+            // Trigger Semantic Analysis (Now debounced within the save cycle)
             analyzeSemantics(content);
 
         } catch (err) {
             console.error("Save transcript error:", err);
         } finally {
-            // Visual delay to feel like AI is working
-            setTimeout(() => setIsAIIndexing(false), 2000);
+            setIsAIIndexing(false);
         }
     };
 
@@ -368,7 +426,7 @@ export default function LiveMeetingPage() {
                     const updated = [...transcriptRef.current, newEntry];
                     setTranscript(updated);
                     transcriptRef.current = updated;
-                    saveTranscript(updated);
+                    saveTranscriptDebounced(updated);
                 }
             };
             
@@ -408,6 +466,46 @@ export default function LiveMeetingPage() {
         }
     };
 
+    const toggleVideo = async () => {
+        if (!isVideoOff) {
+            // Turn Video OFF
+            setIsVideoOff(true);
+            if (localStreamRef.current) {
+                localStreamRef.current.getTracks().forEach(track => track.stop());
+                localStreamRef.current = null;
+            }
+            if (localVideoRef.current) {
+                localVideoRef.current.srcObject = null;
+            }
+        } else {
+            // Turn Video ON
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        facingMode: "user"
+                    }, 
+                    audio: false // Audio is handled separately by SpeechRecognition logic for now
+                });
+                
+                localStreamRef.current = stream;
+                setIsVideoOff(false);
+                
+                // Small delay to ensure the video element is rendered if we just toggled state
+                setTimeout(() => {
+                    if (localVideoRef.current) {
+                        localVideoRef.current.srcObject = stream;
+                    }
+                }, 100);
+
+            } catch (err) {
+                console.error("Camera access error:", err);
+                alert("Could not access camera. Please check permissions.");
+            }
+        }
+    };
+
     const stopRecording = () => {
         stopRecordingRef.current = true;
         setIsRecording(false);
@@ -417,6 +515,12 @@ export default function LiveMeetingPage() {
             recognitionRef.current = null;
         }
         setInterimText("");
+        
+        // Also cleanup video if it's active
+        if (localStreamRef.current) {
+            localStreamRef.current.getTracks().forEach(track => track.stop());
+            localStreamRef.current = null;
+        }
     };
 
     const handleEndMeeting = async () => {
@@ -426,6 +530,10 @@ export default function LiveMeetingPage() {
             await SynthesisEngine.generateSummary(meetingId, 'Executive');
             
             console.log("Adaptive summary generated and persisted successfully.");
+
+            // Mark meeting as completed so users cannot re-join
+            await supabase.from('meetings').update({ status: 'Completed' }).eq('id', meetingId);
+
             router.push(`/meetflow/meeting-summary/${meetingId}`);
             
             // Dispatch/Record Follow-ups (Module 12: AFD)
@@ -666,11 +774,73 @@ export default function LiveMeetingPage() {
                                                 </div>
                                                 <div className="flex-1">
                                                     <p className="text-[9px] font-black text-indigo-400 uppercase tracking-widest mb-1">{insight.label}</p>
-                                                    <p className="text-xs font-bold text-white tracking-tight">{insight.value}</p>
+                                                    <p className="text-xs font-bold text-white tracking-tight leading-relaxed whitespace-pre-wrap">{insight.value}</p>
                                                 </div>
                                             </motion.div>
                                         ))
                                     )}
+                                    {isInsightLoading && (
+                                        <div className="p-4 rounded-2xl bg-indigo-500/5 border border-indigo-500/10 flex items-start gap-4 animate-pulse">
+                                            <div className="w-8 h-8 rounded-xl bg-indigo-500/20 flex items-center justify-center shrink-0" />
+                                            <div className="flex-1">
+                                                <div className="h-2 w-16 bg-indigo-400/50 rounded mb-2"></div>
+                                                <div className="h-2 w-3/4 bg-white/20 rounded mb-1"></div>
+                                                <div className="h-2 w-1/2 bg-white/20 rounded"></div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Custom Ask Insight */}
+                                <div className="mt-2 border-t border-white/5 pt-4 flex flex-col gap-3">
+                                    <span className="text-[9px] font-bold text-zinc-600 uppercase tracking-[0.2em] pl-1">Generate Deep Insight</span>
+                                    
+                                    <div className="flex flex-col gap-2">
+                                        <button 
+                                            onClick={() => askAiForInsight("What is the other person trying to conceal or what are their hidden intents?")}
+                                            className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-2 rounded-xl font-bold tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left flex items-center justify-between"
+                                        >
+                                            <span className="uppercase">Detect Hidden Intents</span>
+                                            <Search className="w-3 h-3" />
+                                        </button>
+                                        <button 
+                                            onClick={() => askAiForInsight("What is the speaker REALLY trying to convey beneath the surface?")}
+                                            className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-2 rounded-xl font-bold tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left flex items-center justify-between"
+                                        >
+                                            <span className="uppercase">True Intentions</span>
+                                            <MessageSquare className="w-3 h-3" />
+                                        </button>
+                                        <button 
+                                            onClick={() => askAiForInsight("Are there better alternative solutions that are being overlooked?")}
+                                            className="text-[10px] text-[#FA5431] bg-[#FA5431]/10 border border-[#FA5431]/20 px-3 py-2 rounded-xl font-bold tracking-wider hover:bg-[#FA5431]/20 transition-colors text-left flex items-center justify-between"
+                                        >
+                                            <span className="uppercase">Find Better Solutions</span>
+                                            <Target className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                    
+                                    <div className="bg-white/[0.03] border border-white/10 rounded-xl relative flex items-center focus-within:border-[#FA5431]/50 focus-within:bg-white/[0.05] transition-all">
+                                        <input 
+                                            type="text" 
+                                            value={chatInput} 
+                                            onChange={e => setChatInput(e.target.value)}
+                                            onKeyDown={e => {
+                                                if(e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    askAiForInsight();
+                                                }
+                                            }}
+                                            placeholder="Ask a custom insight..."
+                                            className="w-full bg-transparent border-none pl-3 pr-10 py-2.5 text-[11px] font-bold text-white placeholder:text-zinc-600 focus:outline-none"
+                                        />
+                                        <button 
+                                            onClick={() => askAiForInsight()} 
+                                            disabled={!chatInput.trim() || isInsightLoading} 
+                                            className="absolute right-2 w-6 h-6 rounded-md bg-[#FA5431] flex items-center justify-center text-white hover:bg-[#E04524] disabled:opacity-50 transition-colors"
+                                        >
+                                            <Send className="w-3 h-3 -ml-[1px]" />
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div className="flex flex-col gap-4">
@@ -706,29 +876,46 @@ export default function LiveMeetingPage() {
                 </aside>
 
                 {/* Main Video View Workspace */}
-                <main className="flex-1 flex flex-col bg-[#0B0B0C] relative overflow-hidden">
-                    <div className="flex-1 w-full h-full flex items-center justify-center p-6 sm:p-10 lg:p-16 relative overflow-hidden">
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60vh] h-[60vh] rounded-full bg-[#FA5431] opacity-[0.03] blur-[100px] pointer-events-none"></div>
-                        
-                        <div className="flex flex-col items-center justify-center -mt-16 sm:-mt-24 text-center">
-                            <div className="relative w-[180px] h-[180px] sm:w-[240px] sm:h-[240px] md:w-[280px] md:h-[280px] flex items-center justify-center group mb-8">
-                                <div className="absolute inset-0 rounded-full border border-zinc-800 scale-110 opacity-50"></div>
-                                <div className="absolute inset-1 sm:inset-3 rounded-full border-[1.5px] border-[#FA5431] shadow-[0_0_30px_rgba(250,84,49,0.2)]"></div>
-                                <div className="absolute inset-4 sm:inset-6 rounded-full bg-[#0A0A0B]"></div>
-                                <div className="absolute inset-5 sm:inset-7 rounded-full overflow-hidden border-[1px] border-white/5 opacity-90 z-10">
-                                    <img src={meeting?.profiles?.avatar_url || "https://i.pravatar.cc/300?u=4"} className="w-full h-full object-cover scale-110" alt="Active Speaker" />
+                <main ref={workspaceRef} className="flex-1 flex flex-col bg-[#0B0B0C] relative overflow-hidden group/main">
+                    <div className="absolute inset-0 w-full h-full z-0 overflow-hidden">
+                        {!isVideoOff && localStreamRef.current ? (
+                            <video 
+                                ref={localVideoRef}
+                                autoPlay 
+                                playsInline 
+                                muted 
+                                className="w-full h-full object-cover mirror-mode opacity-80"
+                                style={{ transform: 'scaleX(-1)' }}
+                            />
+                        ) : (
+                            <div className="w-full h-full bg-[#0A0A0B] relative">
+                                <img src={meeting?.profiles?.avatar_url || "https://i.pravatar.cc/1200?u=4"} className="w-full h-full object-cover blur-[50px] opacity-20" alt="Background" />
+                                <div className="absolute inset-0 flex items-center justify-center">
+                                    <div className="w-48 h-48 rounded-full overflow-hidden border-[3px] border-[#FA5431]/40 shadow-[0_0_50px_rgba(250,84,49,0.2)]">
+                                        <img src={meeting?.profiles?.avatar_url || "https://i.pravatar.cc/300?u=4"} className="w-full h-full object-cover" alt="Profile" />
+                                    </div>
                                 </div>
-                                <div className="absolute inset-0 rounded-full bg-[#FA5431] animate-[ping_3s_infinite] opacity-5 pointer-events-none"></div>
                             </div>
-                            <h3 className="text-2xl font-black text-white tracking-tight">{meeting?.profiles?.full_name || "Sarah Chen"}</h3>
-                            <p className="text-[10px] text-zinc-500 font-black uppercase tracking-[0.4em] mt-3">Transmitting Data Node...</p>
-                        </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0B] via-transparent to-[#0A0A0B]/40 pointer-events-none" />
                     </div>
 
-                    {/* Live Transcript Container */}
-                    <div className="absolute bottom-28 sm:bottom-32 left-1/2 -translate-x-1/2 w-full max-w-[500px] md:max-w-[700px] bg-[#111113]/95 backdrop-blur-md border border-white/10 rounded-[2rem] shadow-2xl flex flex-col z-20 overflow-hidden mx-4">
+                    {/* Draggable Transcript Container */}
+                    <motion.div 
+                        drag
+                        dragConstraints={workspaceRef}
+                        dragMomentum={false}
+                        animate={{ height: isTranscriptMinimized ? '56px' : 'auto' }}
+                        className="absolute bottom-32 left-1/2 -translate-x-1/2 w-full max-w-[500px] md:max-w-[700px] bg-[#111113]/95 backdrop-blur-md border border-white/10 rounded-[2rem] shadow-2xl flex flex-col z-40 overflow-hidden mx-4 cursor-grab active:cursor-grabbing group/transcript"
+                        style={{ resize: isTranscriptMinimized ? 'none' : 'both', minHeight: '56px', maxHeight: '80vh' }}
+                    >
+                        {/* Drag Handle Bar */}
+                        <div className="w-full h-2 flex items-center justify-center pt-2 opacity-20 hover:opacity-100 transition-opacity">
+                            <div className="w-12 h-1 bg-white/40 rounded-full" />
+                        </div>
+
                         <div className="flex items-center justify-between border-b border-white/5 p-4 shrink-0 bg-[#0F0F12]">
-                            <h2 className="text-[10px] font-black tracking-widest text-[#FA5431] uppercase">Live Transcription Feed</h2>
+                            <h2 className="text-[10px] font-black tracking-widest text-[#FA5431] uppercase select-none">Live Transcription Feed</h2>
                             <div className="flex items-center gap-2">
                                 {engineStatus === 'network_blocked' && (
                                     <span className="text-[10px] bg-red-500/10 text-red-500 px-2 py-0.5 rounded font-bold uppercase tracking-widest flex items-center gap-1">
@@ -741,65 +928,90 @@ export default function LiveMeetingPage() {
                                     </span>
                                 )}
                                 <div className={`w-1.5 h-1.5 rounded-full ${isRecording && engineStatus === 'listening' ? "bg-[#FA5431] animate-pulse" : "bg-zinc-600"}`} />
-                                <span className="text-[10px] font-black tracking-widest text-zinc-400 uppercase">
-                                    {isRecording ? (engineStatus === 'listening' ? 'Active' : 'Offline') : 'Paused'}
-                                </span>
+                                <button 
+                                    onClick={() => setIsTranscriptMinimized(!isTranscriptMinimized)}
+                                    className="p-1 px-1.5 rounded-lg border border-white/5 bg-white/5 hover:bg-white/10 text-zinc-500 hover:text-[#FA5431] transition-all ml-2"
+                                >
+                                    {isTranscriptMinimized ? <ChevronDown className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+                                </button>
                             </div>
                         </div>
 
-                        <div className="flex flex-col gap-4 p-6 max-h-[220px] overflow-y-auto hide-scrollbar">
-                            <AnimatePresence>
-                                {transcript.length === 0 && !interimText ? (
-                                    <p className="text-center py-4 text-[11px] text-zinc-600 font-bold uppercase tracking-widest">Awaiting audio input...</p>
-                                ) : (
-                                    <>
-                                        {transcript.map((item) => (
-                                            <motion.div 
-                                                key={item.id}
-                                                initial={{ opacity: 0, y: 10 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                className="flex gap-4"
-                                            >
-                                                <span className="text-[10px] font-black text-zinc-600 tracking-wider shrink-0 w-11 pt-1 opacity-50">{item.timestamp}</span>
-                                                <div className="flex flex-col gap-0.5 flex-1">
-                                                    <div className="text-[12px] leading-relaxed">
-                                                        <span className={`font-black ${item.speaker === 'Me' ? 'text-[#FA5431]' : 'text-zinc-200'} mr-2 tracking-tight`}>{item.speaker}:</span>
-                                                        <span className="text-zinc-400 font-medium">{item.text}</span>
-                                                    </div>
-                                                </div>
-                                            </motion.div>
-                                        ))}
-                                        {interimText && (
-                                            <motion.div 
-                                                key="interim"
-                                                initial={{ opacity: 0, y: 10 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                className="flex gap-4"
-                                            >
-                                                <span className="text-[10px] font-black text-zinc-600 tracking-wider shrink-0 w-11 pt-1 opacity-50">...</span>
-                                                <div className="flex flex-col gap-0.5 flex-1 opacity-70 italic">
-                                                    <div className="text-[12px] leading-relaxed">
-                                                        <span className="font-black text-[#FA5431] mr-2 tracking-tight">{meeting?.profiles?.full_name || "Me"}:</span>
-                                                        <span className="text-zinc-400 font-medium">{interimText}</span>
-                                                    </div>
-                                                </div>
-                                            </motion.div>
-                                        )}
-                                    </>
-                                )}
-                            </AnimatePresence>
-                        </div>
+                        <AnimatePresence>
+                            {!isTranscriptMinimized && (
+                                <motion.div 
+                                    initial={{ height: 0, opacity: 0 }}
+                                    animate={{ height: 'auto', opacity: 1 }}
+                                    exit={{ height: 0, opacity: 0 }}
+                                    className="flex flex-col flex-1 min-h-0 overflow-hidden"
+                                >
+                                    <div className="flex flex-col gap-4 p-6 max-h-[320px] overflow-y-auto hide-scrollbar pointer-events-auto flex-1">
+                                        <AnimatePresence>
+                                            {transcript.length === 0 && !interimText ? (
+                                                <p className="text-center py-4 text-[11px] text-zinc-600 font-bold uppercase tracking-widest">Awaiting audio input...</p>
+                                            ) : (
+                                                <>
+                                                    {transcript.map((item) => (
+                                                        <motion.div 
+                                                            key={item.id}
+                                                            initial={{ opacity: 0, y: 10 }}
+                                                            animate={{ opacity: 1, y: 0 }}
+                                                            className="flex gap-4"
+                                                        >
+                                                            <span className="text-[10px] font-black text-zinc-600 tracking-wider shrink-0 w-11 pt-1 opacity-50">{item.timestamp}</span>
+                                                            <div className="flex flex-col gap-0.5 flex-1">
+                                                                <div className="text-[12px] leading-relaxed">
+                                                                    <span className={`font-black ${item.speaker === 'Me' ? 'text-[#FA5431]' : 'text-zinc-200'} mr-2 tracking-tight`}>{item.speaker}:</span>
+                                                                    <span className="text-zinc-400 font-medium">{item.text}</span>
+                                                                </div>
+                                                            </div>
+                                                        </motion.div>
+                                                    ))}
+                                                    {interimText && (
+                                                        <motion.div 
+                                                            key="interim"
+                                                            initial={{ opacity: 0, y: 10 }}
+                                                            animate={{ opacity: 1, y: 0 }}
+                                                            className="flex gap-4"
+                                                        >
+                                                            <span className="text-[10px] font-black text-zinc-600 tracking-wider shrink-0 w-11 pt-1 opacity-50">...</span>
+                                                            <div className="flex flex-col gap-0.5 flex-1 opacity-70 italic">
+                                                                <div className="text-[12px] leading-relaxed">
+                                                                    <span className="font-black text-[#FA5431] mr-2 tracking-tight">{meeting?.profiles?.full_name || "Me"}:</span>
+                                                                    <span className="text-zinc-400 font-medium">{interimText}</span>
+                                                                </div>
+                                                            </div>
+                                                        </motion.div>
+                                                    )}
+                                                </>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+                                    
+                                    {/* Resize handle visual hint */}
+                                    <div className="absolute bottom-1 right-1 w-4 h-4 text-white/20 pointer-events-none group-hover/transcript:opacity-100 transition-opacity">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M21 15v6h-6" />
+                                            <path d="M15 21l6-6" />
+                                        </svg>
+                                    </div>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                    </motion.div>
+
+                    {/* Floating Identity & Status Badge */}
+                    <div className="absolute top-8 left-1/2 -translate-x-1/2 px-6 py-2 rounded-full bg-black/40 backdrop-blur-md border border-white/5 flex items-center gap-3 z-10 transition-opacity opacity-100 group-hover/main:opacity-40">
+                        <div className="w-2 h-2 rounded-full bg-[#FA5431] animate-pulse" />
+                        <h3 className="text-sm font-bold text-white tracking-tight uppercase whitespace-nowrap">{meeting?.profiles?.full_name || "Sarah Chen"}</h3>
+                        <div className="w-[1px] h-3 bg-white/20" />
+                        <span className="text-[10px] text-zinc-400 font-black tracking-widest uppercase">Live Node</span>
                     </div>
 
                     {/* Controller Bar */}
                     <div className="absolute bottom-0 w-full h-24 sm:h-28 px-8 flex items-center justify-between border-t border-white/5 bg-[#0A0A0B]/80 backdrop-blur-xl z-30">
                         <div className="flex items-center gap-3">
-                            <button 
-                                onClick={() => alert("Settings configuration panel is locked during live recording.")}
-                                className="w-12 h-12 rounded-2xl border border-white/10 hover:border-[#FA5431]/30 bg-[#18181A] text-zinc-500 hover:text-white flex items-center justify-center transition-all"
-                            >
-                                <Settings className="w-5 h-5" />
-                            </button>
+
                             <button 
                                 onClick={() => alert("Layout modifications are disabled in single-host view.")}
                                 className="w-12 h-12 rounded-2xl border border-white/10 hover:border-[#FA5431]/30 bg-[#18181A] text-zinc-500 hover:text-white flex items-center justify-center transition-all hidden sm:flex"
@@ -815,24 +1027,19 @@ export default function LiveMeetingPage() {
                             >
                                 {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
                             </button>
-                            <button 
-                                onClick={() => setIsVideoOff(prev => !prev)}
-                                className={`w-12 h-12 rounded-full border border-white/10 flex items-center justify-center transition-all ${isVideoOff ? 'bg-red-500/10 text-red-500 border-red-500/20' : 'bg-[#18181A] text-white'}`}
-                            >
-                                <Video className="w-5 h-5" />
-                            </button>
+                             <button 
+                                 onClick={toggleVideo}
+                                 className={`w-12 h-12 rounded-full border border-white/10 flex items-center justify-center transition-all ${isVideoOff ? 'bg-red-500/10 text-red-500 border-red-500/20' : 'bg-[#18181A] text-white'}`}
+                             >
+                                 {isVideoOff ? <MicOff className="w-5 h-5 rotate-45" /> : <Video className="w-5 h-5" />}
+                             </button>
                             <button 
                                 onClick={() => isRecording ? stopRecording() : setShowConsentModal(true)}
                                 className={`w-16 h-16 rounded-full shadow-[0_0_50px_rgba(250,84,49,0.3)] flex items-center justify-center transition-all active:scale-90 mx-2 ${isRecording ? 'bg-white text-[#FA5431]' : 'bg-[#FA5431] text-white'}`}
                             >
                                 {isRecording ? <div className="w-5 h-5 bg-[#FA5431] rounded-sm animate-pulse" /> : <Radio className="w-6 h-6" />}
                             </button>
-                            <button 
-                                onClick={() => alert("Uploads restricted until recording ends.")}
-                                className="w-12 h-12 rounded-full border border-white/10 bg-[#18181A] text-white flex items-center justify-center transition-all hidden sm:flex"
-                            >
-                                <Paperclip className="w-5 h-5" />
-                            </button>
+
                             <button 
                                 onClick={handleEndMeeting}
                                 className="h-12 px-8 rounded-full bg-[#E53E3E] hover:bg-[#FC8181] text-white text-[10px] font-black uppercase tracking-widest transition-all ml-4"

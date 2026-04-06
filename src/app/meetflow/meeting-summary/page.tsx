@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
     Calendar,
@@ -16,6 +16,51 @@ import {
 } from "lucide-react";
 
 export default function MeetingSummaryPage() {
+    const [isLoading, setIsLoading] = useState(true);
+    const [progress, setProgress] = useState(0);
+    const [summary, setSummary] = useState<{
+        executiveSummary: string[],
+        decisions: string[],
+        actionItems: { task: string, assignee: string, dueDate: string }[]
+    } | null>(null);
+
+    useEffect(() => {
+        let isMounted = true;
+        const progressInterval = setInterval(() => {
+            setProgress(p => (p < 90 ? p + 2 : p));
+        }, 300);
+
+        const fetchSummary = async () => {
+            try {
+                const transcript = sessionStorage.getItem("meetflow_transcript") || `Jordan Smith (14:32): I think we need to focus on the conversion rates in the checkout tunnel before we scale the ads.
+Sarah Chen (14:33): Agreed. Let's schedule a deep dive session for tomorrow at 10 AM to review the analytics.`;
+                
+                const res = await fetch("/api/ai/summary", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ transcript })
+                });
+
+                const data = await res.json();
+                if (isMounted) {
+                    setSummary(data);
+                    setProgress(100);
+                    setIsLoading(false);
+                }
+            } catch (err) {
+                console.error("Failed to generate summary", err);
+                if (isMounted) setIsLoading(false);
+            }
+        };
+
+        fetchSummary();
+
+        return () => {
+            isMounted = false;
+            clearInterval(progressInterval);
+        };
+    }, []);
+
     return (
         <div className="min-h-screen bg-[#0A0A0B] text-white font-sans selection:bg-orange-500/30 flex flex-col relative pb-[100px]">
             {/* Top Banner Ribbon */}
@@ -23,15 +68,15 @@ export default function MeetingSummaryPage() {
                 <div className="flex items-center gap-3">
                     <div className="w-2 h-2 rounded-full bg-[#FA5431] shadow-[0_0_8px_rgba(250,84,49,1)] animate-pulse" />
                     <span className="text-[10px] font-bold text-[#FA5431] uppercase tracking-[0.15em]">
-                        LIVE DRAFT - AI IS PROCESSING...
+                        {isLoading ? "LIVE DRAFT - AI IS PROCESSING..." : "AI DRAFT COMPLETE"}
                     </span>
                 </div>
                 <div className="flex items-center gap-4 w-full max-w-sm justify-end">
                     <div className="flex-1 max-w-[200px] h-1 bg-[#2A1A1A] rounded-full overflow-hidden">
-                        <div className="h-full bg-[#FA5431] w-[94%] rounded-full shadow-[0_0_10px_rgba(250,84,49,0.5)]"></div>
+                        <div className="h-full bg-[#FA5431] transition-all duration-300 rounded-full shadow-[0_0_10px_rgba(250,84,49,0.5)]" style={{ width: `${progress}%` }}></div>
                     </div>
                     <span className="text-[10px] font-bold text-[#FA5431] tracking-wide">
-                        94% Complete
+                        {progress}% Complete
                     </span>
                 </div>
             </div>
@@ -114,12 +159,17 @@ export default function MeetingSummaryPage() {
                                 <h2 className="text-[18px] font-bold text-white">Executive Summary</h2>
                             </div>
                             <div className="flex flex-col gap-5">
-                                <p className="text-[14px] text-zinc-300 leading-relaxed font-medium">
-                                    The meeting focused on aligning the marketing strategy for Q4, specifically targeting a 20% increase in user acquisition. The team discussed budget reallocation from underperforming channels to high-growth influencer campaigns.
-                                </p>
-                                <p className="text-[14px] text-zinc-300 leading-relaxed font-medium">
-                                    Key stakeholders agreed on the revised content calendar and the launch date for the 'Holiday Spark' campaign. Major discussion points included the ROI of recent LinkedIn ads and the potential of TikTok for the upcoming product refresh.
-                                </p>
+                                {isLoading ? (
+                                    <div className="animate-pulse flex flex-col gap-3">
+                                        <div className="h-4 bg-white/10 rounded w-full"></div>
+                                        <div className="h-4 bg-white/10 rounded w-11/12"></div>
+                                        <div className="h-4 bg-white/10 rounded w-full"></div>
+                                    </div>
+                                ) : summary?.executiveSummary.map((para, i) => (
+                                    <p key={i} className="text-[14px] text-zinc-300 leading-relaxed font-medium">
+                                        {para}
+                                    </p>
+                                ))}
                             </div>
                         </div>
 
@@ -132,33 +182,18 @@ export default function MeetingSummaryPage() {
                                 <h2 className="text-[18px] font-bold text-white">Decisions Made</h2>
                             </div>
                             <div className="flex flex-col gap-3">
-                                {/* Item 1 */}
-                                <div className="bg-[#1A1A1A] border border-white/5 rounded-xl p-4 flex items-center gap-4 hover:border-white/10 transition-colors">
-                                    <div className="w-5 h-5 rounded-full border-[1.5px] border-[#10B981] flex items-center justify-center shrink-0">
-                                        <Check className="w-3 h-3 text-[#10B981]" />
+                                {isLoading ? (
+                                    <div className="animate-pulse h-12 bg-white/5 rounded-xl"></div>
+                                ) : summary?.decisions.map((decision, i) => (
+                                    <div key={i} className="bg-[#1A1A1A] border border-white/5 rounded-xl p-4 flex items-center gap-4 hover:border-white/10 transition-colors">
+                                        <div className="w-5 h-5 rounded-full border-[1.5px] border-[#10B981] flex items-center justify-center shrink-0">
+                                            <Check className="w-3 h-3 text-[#10B981]" />
+                                        </div>
+                                        <span className="text-[14px] text-zinc-300 font-medium leading-relaxed">
+                                            {decision}
+                                        </span>
                                     </div>
-                                    <span className="text-[14px] text-zinc-300 font-medium leading-relaxed">
-                                        Approved 15% budget reallocation to Influencer Marketing.
-                                    </span>
-                                </div>
-                                {/* Item 2 */}
-                                <div className="bg-[#1A1A1A] border border-white/5 rounded-xl p-4 flex items-center gap-4 hover:border-white/10 transition-colors">
-                                    <div className="w-5 h-5 rounded-full border-[1.5px] border-[#10B981] flex items-center justify-center shrink-0">
-                                        <Check className="w-3 h-3 text-[#10B981]" />
-                                    </div>
-                                    <span className="text-[14px] text-zinc-300 font-medium leading-relaxed">
-                                        Set 'Holiday Spark' campaign launch for November 12th.
-                                    </span>
-                                </div>
-                                {/* Item 3 */}
-                                <div className="bg-[#1A1A1A] border border-white/5 rounded-xl p-4 flex items-center gap-4 hover:border-white/10 transition-colors">
-                                    <div className="w-5 h-5 rounded-full border-[1.5px] border-[#10B981] flex items-center justify-center shrink-0">
-                                        <Check className="w-3 h-3 text-[#10B981]" />
-                                    </div>
-                                    <span className="text-[14px] text-zinc-300 font-medium leading-relaxed">
-                                        Agreed to sunset the bi-weekly newsletter in favor of a weekly digest.
-                                    </span>
-                                </div>
+                                ))}
                             </div>
                         </div>
 
@@ -174,49 +209,28 @@ export default function MeetingSummaryPage() {
                                 <h2 className="text-[18px] font-bold text-white">Action Items</h2>
                             </div>
                             <div className="flex flex-col gap-4">
-                                {/* Item 1 */}
-                                <div className="bg-[#1A1A1A] border border-white/5 rounded-xl p-5 hover:border-white/10 transition-colors cursor-pointer group">
-                                    <h4 className="text-[14px] text-white font-bold mb-4 group-hover:text-[#FA5431] transition-colors">
-                                        Draft campaign brief
-                                    </h4>
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2.5">
-                                            <img
-                                                src="https://i.pravatar.cc/150?img=5"
-                                                alt="Sarah"
-                                                className="w-6 h-6 rounded-full object-cover border-[1.5px] border-[#FA5431]"
-                                            />
-                                            <span className="text-[10px] text-zinc-300 font-bold uppercase tracking-[0.15em]">
-                                                SARAH
-                                            </span>
-                                        </div>
-                                        <div className="text-[9px] font-bold text-[#FA5431] uppercase tracking-[0.2em] bg-[#FA5431]/10 px-2 py-1.5 rounded border border-[#FA5431]/20">
-                                            DUE OCT 12
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Item 2 */}
-                                <div className="bg-[#1A1A1A] border border-white/5 rounded-xl p-5 hover:border-white/10 transition-colors cursor-pointer group">
-                                    <h4 className="text-[14px] text-white font-bold mb-4 group-hover:text-[#FA5431] transition-colors">
-                                        Audit influencer list
-                                    </h4>
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2.5">
-                                            <img
-                                                src="https://i.pravatar.cc/150?img=8"
-                                                alt="James"
-                                                className="w-6 h-6 rounded-full object-cover border-[1.5px] border-[#0A0A0B]"
-                                            />
-                                            <span className="text-[10px] text-zinc-300 font-bold uppercase tracking-[0.15em]">
-                                                JAMES
-                                            </span>
-                                        </div>
-                                        <div className="text-[9px] font-bold text-[#FA5431] uppercase tracking-[0.2em] bg-[#FA5431]/10 px-2 py-1.5 rounded border border-[#FA5431]/20">
-                                            DUE OCT 15
+                                {isLoading ? (
+                                    <div className="animate-pulse h-20 bg-white/5 rounded-xl"></div>
+                                ) : summary?.actionItems.map((item, i) => (
+                                    <div key={i} className="bg-[#1A1A1A] border border-white/5 rounded-xl p-5 hover:border-white/10 transition-colors cursor-pointer group">
+                                        <h4 className="text-[14px] text-white font-bold mb-4 group-hover:text-[#FA5431] transition-colors">
+                                            {item.task}
+                                        </h4>
+                                        <div className="flex items-center justify-between">
+                                            <div className="flex items-center gap-2.5">
+                                                <div className="w-6 h-6 rounded-full bg-[#FA5431]/20 border border-[#FA5431] flex items-center justify-center text-[10px] font-bold text-[#FA5431]">
+                                                    {item.assignee.charAt(0).toUpperCase()}
+                                                </div>
+                                                <span className="text-[10px] text-zinc-300 font-bold uppercase tracking-[0.15em]">
+                                                    {item.assignee}
+                                                </span>
+                                            </div>
+                                            <div className="text-[9px] font-bold text-[#FA5431] uppercase tracking-[0.2em] bg-[#FA5431]/10 px-2 py-1.5 rounded border border-[#FA5431]/20">
+                                                DUE {item.dueDate}
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
+                                ))}
                             </div>
                         </div>
 

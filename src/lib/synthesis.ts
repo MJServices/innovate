@@ -46,18 +46,22 @@ export const SynthesisEngine = {
                 })
             });
             
-            if (!res.ok) throw new Error("Failed to fetch summary from AI");
             const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Failed to fetch summary from AI");
             
-            overview = data.overview || `Executive overview of ${meeting.title}.`;
-            ai_insights = data.ai_insights || "No specific insights generated.";
-            minutes = data.minutes || transcriptText.substring(0, 500) + "...";
-        } catch (error) {
+            overview = data.overview;
+            ai_insights = data.ai_insights;
+            minutes = data.minutes;
+        } catch (error: any) {
             console.warn("AI Synthesis warning:", error);
             // Fallbacks in case Gemini fails
-            overview = `Executive summary of ${meeting.title} fallback.`;
-            ai_insights = "Insights generation skipped due to an error.";
-            minutes = transcriptText.substring(0, 500) + "...";
+            overview = error.message.includes("parsing error") 
+                ? "The AI generated a summary but it couldn't be parsed correctly."
+                : `Executive summary of ${meeting.title} (Fallback).`;
+            ai_insights = "Insights generation was interrupted. Please try again or check the transcript.";
+            minutes = transcriptText 
+                ? transcriptText.substring(0, 1000) + (transcriptText.length > 1000 ? "..." : "")
+                : "No transcript available for this meeting.";
         }
 
         // 3. Persist the adaptive summary

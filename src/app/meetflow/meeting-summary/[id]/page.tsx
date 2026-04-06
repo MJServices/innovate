@@ -73,6 +73,21 @@ export default function AdaptiveSummaryPage() {
         }
     };
 
+    const handleFinalize = async () => {
+        setIsRegenerating(true);
+        try {
+            await supabase
+                .from('summaries')
+                .update({ status: 'Finalized' })
+                .eq('meeting_id', meetingId);
+                
+            router.push('/meetflow/dashboard');
+        } catch (err) {
+            console.error("Failed to finalize:", err);
+            setIsRegenerating(false);
+        }
+    };
+
     if (loading) {
         return (
             <div className="min-h-screen bg-[#0A0A0B] flex items-center justify-center">
@@ -255,7 +270,7 @@ export default function AdaptiveSummaryPage() {
                             </div>
 
                             {/* TRANSCRIPT CONTEXT */}
-                            <div className="bg-[#141414] border border-white/5 rounded-2xl p-7 shadow-xl shadow-black/20">
+                            <div id="transcript-context" className="bg-[#141414] border border-white/5 rounded-2xl p-7 shadow-xl shadow-black/20">
                                 <div className="flex items-center gap-3 mb-6">
                                     <AlignLeft className="w-5 h-5 text-zinc-500" />
                                     <h2 className="text-[11px] font-bold text-zinc-400 uppercase tracking-[0.2em]">Context Snippets</h2>
@@ -285,10 +300,16 @@ export default function AdaptiveSummaryPage() {
                     <button className="h-[48px] px-8 bg-transparent border border-white/10 text-white font-semibold text-[13px] tracking-wide hover:bg-white/5 rounded-full transition-colors">
                         Edit Analysis
                     </button>
-                    <Link href={`/meetflow/meeting/${meetingId}`} className="h-[48px] px-8 bg-transparent border border-white/10 text-white font-semibold text-[13px] tracking-wide hover:bg-white/5 rounded-full transition-colors flex items-center justify-center">
-                        View Live Records
-                    </Link>
-                    <button className="h-[48px] px-8 bg-[#FA5431] hover:bg-[#E04524] transition-colors rounded-full text-white text-[13px] font-bold tracking-wide shadow-[0_4px_25px_rgba(250,84,49,0.35)] flex items-center justify-center hover:-translate-y-0.5 active:translate-y-0 duration-200">
+                    <button 
+                        onClick={() => document.getElementById('transcript-context')?.scrollIntoView({ behavior: 'smooth' })} 
+                        className="h-[48px] px-8 bg-transparent border border-white/10 text-white font-semibold text-[13px] tracking-wide hover:bg-white/5 rounded-full transition-colors flex items-center justify-center"
+                    >
+                        Review Historical Transcript
+                    </button>
+                    <button 
+                        onClick={handleFinalize}
+                        className="h-[48px] px-8 bg-[#FA5431] hover:bg-[#E04524] transition-colors rounded-full text-white text-[13px] font-bold tracking-wide shadow-[0_4px_25px_rgba(250,84,49,0.35)] flex items-center justify-center hover:-translate-y-0.5 active:translate-y-0 duration-200"
+                    >
                         Finalize & Close Case
                     </button>
                 </div>

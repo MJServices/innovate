@@ -2,7 +2,7 @@
 
 import { motion, useMotionValue, useMotionTemplate } from "framer-motion";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -12,6 +12,15 @@ export default function LoginPage() {
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const router = useRouter();
+
+    // Failsafe client-side intercept for already authenticated users
+    useEffect(() => {
+        supabase.auth.getSession().then(({ data: { session } }) => {
+            if (session) {
+                router.push("/meetflow/dashboard");
+            }
+        });
+    }, [supabase.auth, router]);
 
     const mouseX = useMotionValue(0);
     const mouseY = useMotionValue(0);

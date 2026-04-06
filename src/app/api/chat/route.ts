@@ -1,8 +1,4 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
-
-// Ensure process.env.GEMINI_API exists
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API || "");
 
 export async function POST(req: Request) {
     try {
@@ -11,9 +7,6 @@ export async function POST(req: Request) {
         }
 
         const { message, transcript } = await req.json();
-
-        // Use the Gemini model
-        const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
         const prompt = `You are an intelligent AI meeting assistant called MeetFlow AI.
 The users are currently in a live meeting. You have access to the full live transcript of the meeting below.
@@ -25,9 +18,23 @@ ${transcript || "No transcript available yet."}
 
 User Question: ${message}`;
 
-        const result = await model.generateContent(prompt);
-        const response = await result.response;
-        const text = response.text();
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API}`;
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }]
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(`Google API returned ${response.status}: ${await response.text()}`);
+        }
+
+        const data = await response.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "No response generated.";
 
         return NextResponse.json({ reply: text });
 
